@@ -83,14 +83,40 @@ const createJob = async (req, res) => {
 };
 
 // GET /api/jobs - Lấy danh sách tất cả việc làm
+// GET /api/jobs?q=...&skill=...&role=... - Lấy danh sách việc làm (có tìm kiếm & lọc)
 const getAllJobs = async (req, res) => {
+  const { q, skill, role } = req.query;
+  const conditions = [];
+  const values = [];
+
+  if (q && q.trim()) {
+    values.push(`%${q.trim()}%`);
+    conditions.push(
+      `(j.title ILIKE $${values.length} OR j.company_name ILIKE $${values.length} OR j.description ILIKE $${values.length})`
+    );
+  }
+
+  if (skill && skill.trim()) {
+    values.push(`%${skill.trim()}%`);
+    conditions.push(`j.required_skills ILIKE $${values.length}`);
+  }
+
+  if (role && ['employer', 'alumni'].includes(role)) {
+    values.push(role);
+    conditions.push(`u.role = $${values.length}`);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
   try {
     const result = await pool.query(
       `SELECT j.id, j.title, j.company_name, j.description, j.required_skills, j.created_at,
               u.full_name AS posted_by, u.role AS poster_role
        FROM jobs j
        JOIN users u ON j.employer_id = u.id
-       ORDER BY j.created_at DESC`
+       ${whereClause}
+       ORDER BY j.created_at DESC`,
+      values
     );
     res.json({ jobs: result.rows });
   } catch (err) {
