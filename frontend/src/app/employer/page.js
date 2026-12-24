@@ -1,7 +1,14 @@
 ﻿'use client';
 import { useEffect, useState } from 'react';
 import { apiRequest } from '@/lib/api';
-import { PlusCircle, Sparkles, Users, CheckCircle2, FileText } from 'lucide-react';
+import { PlusCircle, Sparkles, Users, CheckCircle2, FileText, Check, X } from 'lucide-react';
+
+const STATUS_BADGE = {
+  notified: { label: 'AI đề xuất', className: 'bg-sky-100 text-sky-800' },
+  applied: { label: 'Đã nộp đơn', className: 'bg-amber-100 text-amber-800' },
+  accepted: { label: 'Đã duyệt', className: 'bg-emerald-100 text-emerald-800' },
+  rejected: { label: 'Từ chối', className: 'bg-rose-100 text-rose-700' },
+};
 
 export default function EmployerPage() {
   const [form, setForm] = useState({
@@ -12,6 +19,10 @@ export default function EmployerPage() {
   });
   const [jobs, setJobs] = useState([]);
   const [matchedResult, setMatchedResult] = useState([]);
+  const [selectedJob, setSelectedJob] = useState(null);
+  const [applicants, setApplicants] = useState([]);
+  const [loadingApplicants, setLoadingApplicants] = useState(false);
+  const [updatingAppId, setUpdatingAppId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -26,6 +37,41 @@ export default function EmployerPage() {
       const list = Array.isArray(data) ? data : data.jobs || data.data || [];
       setJobs(list);
     } catch {}
+  };
+
+  const handleSelectJob = async (job) => {
+    setSelectedJob(job);
+    setLoadingApplicants(true);
+    setError('');
+    try {
+      const data = await apiRequest(`/jobs/${job.id}/matches`);
+      setApplicants(data.matches || []);
+    } catch (err) {
+      setApplicants([]);
+      setError(err.message);
+    } finally {
+      setLoadingApplicants(false);
+    }
+  };
+
+  const handleUpdateStatus = async (applicationId, newStatus) => {
+    setUpdatingAppId(applicationId);
+    setError('');
+    setMessage('');
+    try {
+      await apiRequest(`/jobs/applications/${applicationId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: newStatus }),
+      });
+      setApplicants((prev) =>
+        prev.map((a) => (a.application_id === applicationId ? { ...a, status: newStatus } : a))
+      );
+      setMessage(newStatus === 'accepted' ? 'Đã duyệt hồ sơ ứng viên.' : 'Đã cập nhật trạng thái từ chối.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setUpdatingAppId(null);
+    }
   };
 
   const handleCreateJob = async (e) => {
@@ -55,7 +101,7 @@ export default function EmployerPage() {
     <div className="space-y-8">
       <div>
         <h1 className="text-2xl font-bold">Cổng Nhà tuyển dụng</h1>
-        <p className="text-sm text-slate-600">Đăng tin tuyển dụng để AI tự động tìm ứng viên phù hợp và gửi email thông báo qua AWS SNS.</p>
+        <p className="text-sm text-slate-600">Đăng tin tuyển dụng để AI tự động tìm ứng viên phù hợp, gửi email AWS SNS và quản lý hồ sơ ứng tuyển.</p>
       </div>
 
       {message && (
@@ -66,7 +112,7 @@ export default function EmployerPage() {
       {error && <div className="p-3 rounded-lg bg-red-50 text-red-600 text-sm">{error}</div>}
 
       <div className="grid lg:grid-cols-2 gap-8">
-        <form onSubmit={handleCreateJob} className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+        <form onSubmit={handleCreateJob} className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4 self-start">
           <h2 className="font-bold text-lg flex items-center gap-2">
             <PlusCircle className="w-5 h-5 text-blue-600" /> Đăng tin tuyển dụng mới
           </h2>
@@ -141,22 +187,125 @@ export default function EmployerPage() {
             <h2 className="font-bold text-lg flex items-center gap-2">
               <Users className="w-5 h-5 text-slate-700" /> Tin tuyển dụng đã đăng ({jobs.length})
             </h2>
+            <p className="text-xs text-slate-500">Bấm vào một tin tuyển dụng để xem danh sách ứng viên, mở CV S3 và duyệt hồ sơ.</p>
             {jobs.length === 0 ? (
               <p className="text-sm text-slate-500">Chưa có tin tuyển dụng nào.</p>
             ) : (
               <div className="space-y-3">
-                {jobs.map((job) => (
-                  <div key={job.id} className="p-3.5 rounded-xl border border-slate-200">
-                    <div className="font-semibold text-slate-900">{job.title}</div>
-                    <div className="text-xs text-blue-600 font-medium">{job.company_name}</div>
-                    <div className="text-xs text-slate-500 mt-1">Kỹ năng: {job.required_skills}</div>
-                  </div>
-                ))}
+                {jobs.map((job) => {
+                  const isSelected = selectedJob?.id === job.id;
+                  return (
+                    <button
+                      type="button"
+                      key={job.id}
+                      onClick={() => handleSelectJob(job)}
+                      className={`w-full text-left p-3.5 rounded-xl border transition ${
+                        isSelected
+                          ? 'border-blue-500 bg-blue-50/50 ring-1 ring-blue-500'
+                          : 'border-slate-200 hover:border-blue-300'
+                      }`}
+                    >
+                      <div className="font-semibold text-slate-900">{job.title}</div>
+                      <div className="text-xs text-blue-600 font-medium">{job.company_name}</div>
+                      <div className="text-xs text-slate-500 mt-1">Kỹ năng: {job.required_skills}</div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
         </div>
       </div>
+
+      {selectedJob && (
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <h2 className="font-bold text-lg text-slate-900">
+            Quản lý ứng viên: <span className="text-blue-600">{selectedJob.title}</span> ({selectedJob.company_name})
+          </h2>
+
+          {loadingApplicants ? (
+            <p className="text-sm text-slate-500">Đang tải danh sách ứng viên...</p>
+          ) : applicants.length === 0 ? (
+            <p className="text-sm text-slate-500">Chưa có ứng viên nào ứng tuyển hoặc được AI đề xuất cho tin này.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-600">
+                    <th className="py-2.5 px-3 font-semibold">Ứng viên</th>
+                    <th className="py-2.5 px-3 font-semibold">Độ khớp AI</th>
+                    <th className="py-2.5 px-3 font-semibold">CV (S3)</th>
+                    <th className="py-2.5 px-3 font-semibold">Trạng thái</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">Hành động</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {applicants.map((a) => {
+                    const score =
+                      a.match_score !== null && a.match_score !== undefined
+                        ? a.match_score <= 1
+                          ? (a.match_score * 100).toFixed(1)
+                          : Number(a.match_score).toFixed(1)
+                        : null;
+                    const badge = STATUS_BADGE[a.status] || STATUS_BADGE.notified;
+                    return (
+                      <tr key={a.application_id}>
+                        <td className="py-3 px-3">
+                          <div className="font-semibold text-slate-900">{a.full_name}</div>
+                          <div className="text-xs text-slate-500">{a.email}</div>
+                        </td>
+                        <td className="py-3 px-3">
+                          {score ? (
+                            <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+                              {score}%
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">Chưa có</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          {a.cv_s3_url ? (
+                            <a href={a.cv_s3_url} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline inline-flex items-center gap-1 text-xs font-medium">
+                              <FileText className="w-3.5 h-3.5" /> Xem CV
+                            </a>
+                          ) : (
+                            <span className="text-xs text-slate-400">Chưa tải</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${badge.className}`}>
+                            {badge.label}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={updatingAppId === a.application_id || a.status === 'accepted'}
+                              onClick={() => handleUpdateStatus(a.application_id, 'accepted')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-40"
+                            >
+                              <Check className="w-3.5 h-3.5" /> Duyệt
+                            </button>
+                            <button
+                              type="button"
+                              disabled={updatingAppId === a.application_id || a.status === 'rejected'}
+                              onClick={() => handleUpdateStatus(a.application_id, 'rejected')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 disabled:opacity-40"
+                            >
+                              <X className="w-3.5 h-3.5" /> Từ chối
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -182,5 +182,68 @@ const applyJob = async (req, res) => {
     res.status(500).json({ message: 'Lỗi khi ứng tuyển', error: err.message });
   }
 };
+// GET /api/jobs/applications/me - Ứng viên xem lịch sử ứng tuyển & trạng thái
+const getMyApplications = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT a.id AS application_id, a.job_id, a.match_score, a.status, a.created_at,
+              j.title, j.company_name, j.required_skills, j.description
+       FROM applications a
+       JOIN jobs j ON a.job_id = j.id
+       WHERE a.candidate_id = $1
+       ORDER BY a.created_at DESC`,
+      [req.user.id]
+    );
+    res.json({ applications: result.rows });
+  } catch (err) {
+    res.status(500).json({ message: 'Lỗi tải lịch sử ứng tuyển', error: err.message });
+  }
+};
 
-module.exports = { createJob, getAllJobs, getRecommendedJobs, getJobMatches, applyJob };
+// PATCH /api/jobs/applications/:applicationId/status - Nhà tuyển dụng cập nhật trạng thái ứng viên
+const updateApplicationStatus = async (req, res) => {
+  const { applicationId } = req.params;
+  const { status } = req.body;
+  const allowedStatuses = ['notified', 'applied', 'accepted', 'rejected'];
+
+  if (!allowedStatuses.includes(status)) {
+    return res.status(400).json({ message: 'Trạng thái không hợp lệ (chỉ chấp nhận: notified, applied, accepted, rejected)' });
+  }
+
+  try {
+    // Kiểm tra quyền sở hữu tin tuyển dụng của employer hiện tại
+    const checkOwner = await pool.query(
+      `SELECT a.id, j.employer_id
+       FROM applications a
+       JOIN jobs j ON a.job_id = j.id
+       WHERE a.id = $1`,
+      [applicationId]
+    );
+
+    if (checkOwner.rows.length === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy hồ sơ ứng tuyển' });
+    }
+    if (checkOwner.rows[0].employer_id !== req.user.id) {
+      return res.status(403).json({ message: 'Bạn không có quyền cập nhật hồ sơ của tin tuyển dụng này' });
+    }
+
+    const updated = await pool.query(
+      `UPDATE applications SET status = $1 WHERE id = $2 RETURNING *`,
+      [status, applicationId]
+    );
+
+    res.json({ message: 'Cập nhật trạng thái thành công', application: updated.rows[0] });
+  } catch (err) {
+    res.status(500).json({ message: 'Lỗi cập nhật trạng thái ứng viên', error: err.message });
+  }
+};
+
+module.exports = {
+  createJob,
+  getAllJobs,
+  getRecommendedJobs,
+  getJobMatches,
+  applyJob,
+  getMyApplications,
+  updateApplicationStatus,
+};
